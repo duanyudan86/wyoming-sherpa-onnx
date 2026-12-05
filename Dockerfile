@@ -21,7 +21,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
 FROM python:3.12-slim
 
 LABEL maintainer="Wyoming Sherpa ONNX"
-LABEL description="Wyoming offline ASR server for Qwen3-ASR"
+LABEL description="Wyoming offline ASR server for sherpa-onnx (Qwen3-ASR, SenseVoice-Small)"
 
 # 从构建阶段复制虚拟环境
 COPY --from=builder /opt/venv /opt/venv

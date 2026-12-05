@@ -83,39 +83,46 @@ async def main() -> None:
         get_speaker_model_hint_url,
     )
 
-    from app import fourier
-    if cfg.model_name == fourier.MODEL:
+    if cfg.model_spec.download_type == "hf-fourier":
+        from app import fourier
+
         if fourier.complete(cfg.model_dir / fourier.SUBDIRECTORY):
             cfg.model_dir = cfg.model_dir / fourier.SUBDIRECTORY
-        model_ready = fourier.complete(cfg.model_dir)
-    else:
-        model_ready = check_model_exists(cfg.model_dir)
-    if not model_ready:
+
+    if not check_model_exists(cfg.model_dir, model_spec=cfg.model_spec):
         if cfg.auto_download:
-            logger.info("Model not found, starting auto-download...")
+            logger.info("ASR model not found (%s), starting auto-download...", cfg.model_name)
             try:
                 model_path = download_model(
                     model_dir=cfg.model_dir,
                     model_name=cfg.model_name,
+                    model_spec=cfg.model_spec,
+                    model_url=cfg.model_url,
                 )
                 logger.info("Model downloaded to: %s", model_path)
                 cfg.model_dir = model_path
             except Exception as exc:
                 logger.error("Failed to download model: %s", exc)
-                logger.error("Please download model manually from:\n%s", get_model_hint_url(cfg.model_name))
+                logger.error(
+                    "Please download model manually from:\n%s",
+                    get_model_hint_url(model_spec=cfg.model_spec, model_url=cfg.model_url),
+                )
                 sys.exit(1)
         else:
-            logger.error("Qwen3-ASR model directory is invalid: %s", cfg.model_dir)
+            logger.error("ASR model directory is invalid (%s): %s", cfg.model_name, cfg.model_dir)
             logger.error(
-                "The directory must contain ONNX model files and a tokenizer/tokens file."
+                "The directory must contain the required ONNX model files and tokens/tokenizer assets."
             )
-            logger.error("Download URL:\n%s", get_model_hint_url(cfg.model_name))
+            logger.error(
+                "Download URL:\n%s",
+                get_model_hint_url(model_spec=cfg.model_spec, model_url=cfg.model_url),
+            )
             sys.exit(1)
     else:
-        logger.info("Model verified: %s", cfg.model_dir)
+        logger.info("Model verified (%s): %s", cfg.model_name, cfg.model_dir)
 
     speaker_model_path = cfg.speaker_model_dir / cfg.speaker_model_file
-    prepare_speaker_model = cfg.speaker_gate or cfg.model_name != fourier.MODEL
+    prepare_speaker_model = cfg.speaker_gate or cfg.model_spec.download_type != "hf-fourier"
     if prepare_speaker_model and not check_speaker_model_exists(speaker_model_path):
         if cfg.auto_download:
             logger.info("Speaker model not found, starting auto-download...")

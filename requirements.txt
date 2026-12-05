@@ -1,5 +1,5 @@
 numpy>=1.24
-sherpa-onnx==1.13.3
+sherpa-onnx==2.0.3
 zeroconf>=0.133.0
 modelscope>=1.35.3
 huggingface-hub>=0.28

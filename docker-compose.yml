@@ -15,9 +15,15 @@ services:
     environment:
       - HOST=0.0.0.0
       - PORT=10300
+      # 可选模型:
+      # - sherpa-onnx-qwen3-asr-0.6B-int8 (默认)
+      # - sherpa-onnx-qwen3-asr-1.7B-int8
+      # - sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17 (或简写 sense-voice-small)
       - MODEL_NAME=sherpa-onnx-qwen3-asr-0.6B-int8
       - NUM_THREADS=2
       - HOTWORDS=
+      - SENSE_VOICE_LANGUAGE=
+      - SENSE_VOICE_USE_ITN=true
       - SPEAKER_GATE=false
       - SPEAKER_THRESHOLD=0.40
       - SPEAKER_MODEL_NAME=wespeaker-zh-cnceleb-resnet34
