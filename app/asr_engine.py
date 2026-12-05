@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import logging
 import inspect
+import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -9,10 +9,18 @@ from pathlib import Path
 import numpy as np
 import sherpa_onnx
 
+from .downloader import resolve_sense_voice_model_file
+from .models import AsrModelSpec, DEFAULT_MODEL_NAME, resolve_asr_model_spec
+
 LOGGER = logging.getLogger("wyoming-sherpa-onnx")
 _TRANSCRIPT_MARKER_RE = re.compile(r"<asr_text>", flags=re.IGNORECASE)
 _DUPLICATED_PHRASE_RE = re.compile(r"(.{2,8})\1")
 _SENTENCE_RE = re.compile(r"[^。！？!?]+[。！？!?]?")
+_SENSE_VOICE_TAG_RE = re.compile(r"<\|[^|]+\|>")
+# Conservative digital-silence floor (-80 dBFS, ~3/32768 in int16) to avoid
+# spurious single-token hallucinations on all-zero / muted buffers without
+# filtering out quiet or far-field whispers.
+_DIGITAL_SILENCE_PEAK = 1e-4
 
 
 @dataclass(slots=True)
@@ -23,32 +31,57 @@ class AudioFormat:
 
 
 @dataclass(slots=True)
-class Qwen3AsrStream:
+class AsrStream:
     pcm_buffer: bytearray = field(default_factory=bytearray)
 
 
-class Qwen3AsrEngine:
+# Backward-compatible alias
+Qwen3AsrStream = AsrStream
+
+
+class AsrEngine:
     def __init__(
         self,
         model_dir: Path,
         sample_rate: int,
         num_threads: int,
         hotwords: str = "",
+        model_spec: AsrModelSpec | None = None,
+        sense_voice_language: str = "",
+        sense_voice_use_itn: bool = True,
         preserve_repetitions: bool = False,
     ) -> None:
         self.model_dir = model_dir
         self.sample_rate = sample_rate
         self.num_threads = num_threads
         self.hotwords = hotwords.strip()
-        self.preserve_repetitions = preserve_repetitions
+        self.model_spec = (
+            model_spec
+            or resolve_asr_model_spec(model_dir.name)
+            or resolve_asr_model_spec(DEFAULT_MODEL_NAME)
+        )
+        assert self.model_spec is not None
+        self.sense_voice_language = sense_voice_language.strip().lower()
+        if self.sense_voice_language == "auto":
+            self.sense_voice_language = ""
+        self.sense_voice_use_itn = bool(sense_voice_use_itn)
+        self.preserve_repetitions = preserve_repetitions or self.model_spec.preserve_repetitions
         self.recognizer = self._build_recognizer()
+
         hotwords_count = len([x for x in self.hotwords.split(",") if x.strip()])
-        LOGGER.debug(
-            "Initialized Qwen3-ASR engine: model_dir=%s sample_rate=%s num_threads=%s hotwords_count=%s",
+        LOGGER.info(
+            "Initialized ASR engine: model=%s family=%s model_dir=%s sample_rate=%s num_threads=%s",
+            self.model_spec.canonical_name,
+            self.model_spec.family,
             self.model_dir,
             self.sample_rate,
             self.num_threads,
+        )
+        LOGGER.debug(
+            "ASR engine options: hotwords_count=%s sense_voice_language=%r sense_voice_use_itn=%s",
             hotwords_count,
+            self.sense_voice_language,
+            self.sense_voice_use_itn,
         )
 
         self._width_divisors = {
@@ -59,6 +92,11 @@ class Qwen3AsrEngine:
         self._dtype_map = {2: np.int16, 4: np.int32, 1: np.uint8}
 
     def _build_recognizer(self) -> sherpa_onnx.OfflineRecognizer:
+        if self.model_spec.family == "sense-voice":
+            return self._build_sense_voice_recognizer()
+        return self._build_qwen3_recognizer()
+
+    def _build_qwen3_recognizer(self) -> sherpa_onnx.OfflineRecognizer:
         factory = getattr(sherpa_onnx.OfflineRecognizer, "from_qwen3_asr", None)
         if not callable(factory):
             raise RuntimeError(
@@ -92,9 +130,42 @@ class Qwen3AsrEngine:
         LOGGER.debug("Qwen3-ASR factory kwargs resolved: %s", sorted(kwargs.keys()))
         return factory(**kwargs)
 
-    def create_stream(self) -> Qwen3AsrStream:
+    def _build_sense_voice_recognizer(self) -> sherpa_onnx.OfflineRecognizer:
+        factory = getattr(sherpa_onnx.OfflineRecognizer, "from_sense_voice", None)
+        if not callable(factory):
+            raise RuntimeError(
+                "Current sherpa-onnx build does not expose OfflineRecognizer.from_sense_voice."
+            )
+
+        model_file = resolve_sense_voice_model_file(self.model_dir)
+        if model_file is None:
+            raise FileNotFoundError(
+                f"SenseVoice ONNX model not found under {self.model_dir}"
+            )
+        tokens_file = self.model_dir / "tokens.txt"
+        if not tokens_file.exists():
+            raise FileNotFoundError(f"SenseVoice tokens.txt not found: {tokens_file}")
+
+        if self.hotwords:
+            LOGGER.warning(
+                "Hotwords are not natively supported by SenseVoice models; ignoring global hotwords."
+            )
+
+        kwargs = {
+            "model": str(model_file),
+            "tokens": str(tokens_file),
+            "num_threads": self.num_threads,
+            "sample_rate": self.sample_rate,
+            "language": self.sense_voice_language,
+            "use_itn": self.sense_voice_use_itn,
+            "debug": False,
+        }
+        LOGGER.debug("SenseVoice factory kwargs resolved: %s", sorted(kwargs.keys()))
+        return factory(**kwargs)
+
+    def create_stream(self) -> AsrStream:
         LOGGER.debug("Created offline ASR stream")
-        return Qwen3AsrStream()
+        return AsrStream()
 
     def pcm_chunk_to_model_waveform(self, pcm_bytes: bytes, fmt: AudioFormat) -> np.ndarray:
         waveform = self._pcm_to_float32(pcm_bytes, fmt.width, fmt.channels)
@@ -102,7 +173,7 @@ class Qwen3AsrEngine:
             waveform = self._resample_linear(waveform, fmt.rate, self.sample_rate)
         return waveform
 
-    def feed_waveform_to_stream(self, stream: Qwen3AsrStream, waveform: np.ndarray) -> None:
+    def feed_waveform_to_stream(self, stream: AsrStream, waveform: np.ndarray) -> None:
         if waveform.size == 0:
             return
         stream.pcm_buffer.extend(
@@ -114,15 +185,19 @@ class Qwen3AsrEngine:
             len(stream.pcm_buffer),
         )
 
-    def finish_stream(self, stream: Qwen3AsrStream) -> str:
+    def finish_stream(self, stream: AsrStream) -> str:
         if not stream.pcm_buffer:
             return ""
 
-        recognizer_stream = self.recognizer.create_stream()
-        waveform = np.frombuffer(bytes(stream.pcm_buffer), dtype=np.int16).astype(np.float32) / 32768.0
-        if waveform.size == 0:
+        waveform = (
+            np.frombuffer(bytes(stream.pcm_buffer), dtype=np.int16).astype(np.float32)
+            / 32768.0
+        )
+        if waveform.size == 0 or float(np.max(np.abs(waveform))) < _DIGITAL_SILENCE_PEAK:
+            LOGGER.debug("Skipping ASR decode for digitally silent buffer")
             return ""
 
+        recognizer_stream = self.recognizer.create_stream()
         recognizer_stream.accept_waveform(self.sample_rate, waveform)
         self.recognizer.decode_stream(recognizer_stream)
         final_text = self._sanitize_text(self._extract_text(recognizer_stream))
@@ -132,6 +207,11 @@ class Qwen3AsrEngine:
     def _extract_text(self, stream) -> str:
         stream_result = getattr(stream, "result", None)
         if stream_result is not None:
+            if self.model_spec.family == "sense-voice":
+                lang = str(getattr(stream_result, "lang", "") or "").strip().lower()
+                if lang in ("<|nospeech|>", "nospeech"):
+                    LOGGER.debug("SenseVoice classified audio as nospeech; returning empty transcript")
+                    return ""
             text = getattr(stream_result, "text", "")
             if text:
                 return str(text)
@@ -147,9 +227,13 @@ class Qwen3AsrEngine:
         return ""
 
     def _sanitize_text(self, text: str) -> str:
+        spec = getattr(self, "model_spec", None)
+        if spec is not None and spec.family == "sense-voice":
+            return _SENSE_VOICE_TAG_RE.sub("", text or "").strip()
+
         # sherpa may return the raw Qwen language header before this delimiter.
         cleaned = _TRANSCRIPT_MARKER_RE.split(text or "", maxsplit=1)[-1].strip()
-        if self.preserve_repetitions:
+        if getattr(self, "preserve_repetitions", False):
             return cleaned
         # Collapse accidental repeated phrases caused by segmented decoding.
         for _ in range(2):
@@ -210,3 +294,7 @@ class Qwen3AsrEngine:
         src_x = np.linspace(0.0, duration, num=samples.size, endpoint=False, dtype=np.float64)
         dst_x = np.linspace(0.0, duration, num=new_size, endpoint=False, dtype=np.float64)
         return np.interp(dst_x, src_x, samples).astype(np.float32)
+
+
+# Backward-compatible alias
+Qwen3AsrEngine = AsrEngine

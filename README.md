@@ -1,20 +1,22 @@
-# Wyoming Qwen3-ASR Server
+# Wyoming Sherpa-ONNX ASR Server
 
-基于 Wyoming 协议的离线 ASR 服务，当前仅支持 Qwen3-ASR，并内置固定窗口声纹门控与 GTCRN 降噪能力。
+基于 Wyoming 协议的离线 ASR 服务，支持 `Qwen3-ASR`（`0.6B` / `1.7B`）与 `SenseVoice-Small`（中/粤/英/日/韩），并内置固定窗口声纹门控与 GTCRN 降噪能力。
 
 [English README](./README.en.md)
 
 ## 核心特性
 
-- 仅支持 Qwen3-ASR（`0.6B` / `1.7B`）
+- 支持多离线中文 / 多语种 ASR 模型：
+  - `Qwen3-ASR`（`0.6B` / `1.7B` int8，支持热词）
+  - `SenseVoice-Small`（`2024-07-17` int8，中/粤/英/日/韩，低内存极速推理，内置标点与数字规整 ITN）
 - 默认关闭声纹门控（多说话人目录注册，可按需开启）
 - 默认开启 GTCRN 降噪
-- 自动下载缺失模型（ASR 来自 ModelScope，声纹/降噪来自 sherpa-onnx release）
+- 自动下载缺失模型（Qwen3-ASR 来自 ModelScope，SenseVoice / 声纹 / 降噪来自 sherpa-onnx release，支持自定义下载地址）
 - 单次音频上限 30 秒
 
 ## 处理链路
 
-`Audio -> (可选)GTCRN降噪 -> 固定窗口声纹门控 -> Qwen3-ASR`
+`Audio -> (可选)GTCRN降噪 -> 固定窗口声纹门控 -> ASR (Qwen3-ASR / SenseVoice-Small)`
 
 ## 已知问题与背景说明
 
@@ -45,6 +47,7 @@ python run_server.py
 
 ```bash
 python run_server.py --debug
+python run_server.py --model-name sense-voice-small
 python run_server.py --model-name sherpa-onnx-qwen3-asr-1.7B-int8
 python run_server.py --hotwords "儿童房,台灯"
 ```
@@ -66,16 +69,19 @@ docker compose logs -f
 
 ### 1) ASR 模型
 
-- 默认：`sherpa-onnx-qwen3-asr-0.6B-int8`
-- 可选：`sherpa-onnx-qwen3-asr-1.7B-int8`
-- 通过 `MODEL_NAME`（或 `--model-name`）切换
+- 默认：`sherpa-onnx-qwen3-asr-0.6B-int8`（简写 `qwen3-asr-0.6b`）
+- 可选：`sherpa-onnx-qwen3-asr-1.7B-int8`（简写 `qwen3-asr-1.7b`）
+- 可选：`sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17`（简写 `sense-voice-small` / `sense-voice`）
+- 通过 `MODEL_NAME`（或 `--model-name`）切换，支持用 `MODEL_DIR` / `MODEL_URL` 覆盖默认目录或下载镜像地址
 - 目录自动映射：
   - `data/models/sherpa-onnx-qwen3-asr-0.6B-int8`
   - `data/models/sherpa-onnx-qwen3-asr-1.7B-int8`
+  - `data/models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17`
 
-默认模型说明：
-- `sherpa-onnx-qwen3-asr-0.6B-int8` 是默认推荐模型，资源占用更低，适合日常 HA 短指令。
-- `1.7B` 适合你要追求更高识别上限的场景，但 CPU/内存开销更高。
+模型选型建议：
+- `sherpa-onnx-qwen3-asr-0.6B-int8`：默认推荐，语义理解和热词支持好，适合常规主机/Mini PC。
+- `sherpa-onnx-qwen3-asr-1.7B-int8`：更高识别上限，但 CPU/内存开销更高。
+- `sense-voice-small`：模型仅 ~228 MB（压缩包 ~155 MB），非自回归极速响应（CPU RTF 通常 `< 0.1`），支持普通话/粤语/英/日/韩及内置 ITN 标点，特别适合树莓派/NAS/低功耗主机（注：不原生支持 `--hotwords`）。
 
 ### 2) 声纹模型
 
@@ -141,9 +147,13 @@ ASR / 声纹 / 降噪三类模型采用统一逻辑：
 | 监听地址 | `--host` | `HOST` | `0.0.0.0` |
 | 监听端口 | `--port` | `PORT` | `10300` |
 | 模型名 | `--model-name` | `MODEL_NAME` | `sherpa-onnx-qwen3-asr-0.6B-int8` |
+| 模型目录覆盖 | `--model-dir` | `MODEL_DIR` | 按模型名自动映射 |
+| 模型下载地址覆盖 | `--model-url` | `MODEL_URL` | 按模型默认地址 |
 | 自动下载 | `--auto-download/--no-auto-download` | `AUTO_DOWNLOAD` | `true` |
 | 调试日志 | `--debug` | `DEBUG` | `false` |
-| 热词 | `--hotwords` | `HOTWORDS` | 空 |
+| 热词（Qwen3-ASR） | `--hotwords` | `HOTWORDS` | 空 |
+| SenseVoice 语言提示 | `--sense-voice-language` | `SENSE_VOICE_LANGUAGE` | 空（自动检测） |
+| SenseVoice ITN/标点 | `--sense-voice-itn/--no-sense-voice-itn` | `SENSE_VOICE_USE_ITN` | `true` |
 | 声纹门控开关 | `--speaker-gate/--no-speaker-gate` | `SPEAKER_GATE` | `false` |
 | 声纹阈值 | `--speaker-threshold` | `SPEAKER_THRESHOLD` | `0.40` |
 | 声纹模型名 | `--speaker-model-name` | `SPEAKER_MODEL_NAME` | `wespeaker-zh-cnceleb-resnet34` |
@@ -163,6 +173,7 @@ ASR / 声纹 / 降噪三类模型采用统一逻辑：
 - sherpa-onnx: https://github.com/k2-fsa/sherpa-onnx
 - Wyoming Protocol: https://github.com/OHF-Voice/wyoming
 - Qwen3-ASR: https://github.com/QwenLM/Qwen3-ASR
+- SenseVoice: https://github.com/FunAudioLLM/SenseVoice
 - ModelScope Qwen3-ASR ONNX: https://www.modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx/files
 - WeSpeaker: https://github.com/wenet-e2e/wespeaker
 - 3D-Speaker: https://github.com/modelscope/3D-Speaker

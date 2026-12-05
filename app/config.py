@@ -5,6 +5,14 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from .models import (
+    AsrModelSpec,
+    DEFAULT_MODEL_NAME,
+    SUPPORTED_SENSE_VOICE_LANGUAGES,
+    resolve_asr_model_spec,
+    supported_model_names_help,
+)
+
 
 def _env_int(name: str, default: int) -> int:
     """Get integer from environment variable."""
@@ -27,13 +35,9 @@ def _default_speaker_refs_root() -> Path:
 
 def _model_dir_from_name(model_name: str) -> Path:
     """Resolve default model directory from sherpa-onnx model name."""
-    normalized = model_name.lower()
-
-    from . import fourier
-    if normalized == fourier.MODEL:
-        return _default_models_root() / fourier.MODEL
-    if "sherpa-onnx-qwen3-asr-1.7b-int8" in normalized:
-        return _default_models_root() / "sherpa-onnx-qwen3-asr-1.7B-int8"
+    spec = resolve_asr_model_spec(model_name)
+    if spec is not None:
+        return _default_models_root() / spec.dir_name
     return _default_models_root() / "sherpa-onnx-qwen3-asr-0.6B-int8"
 
 
@@ -96,12 +100,16 @@ class AppConfig:
     service_name: str
     enable_zeroconf: bool
     model_name: str
+    model_spec: AsrModelSpec
     model_dir: Path
+    model_url: str
     sample_rate: int
     num_threads: int
     auto_download: bool
     debug: bool
     hotwords: str
+    sense_voice_language: str
+    sense_voice_use_itn: bool
     speaker_gate: bool
     speaker_threshold: float
     speaker_model_dir: Path
@@ -117,7 +125,7 @@ class AppConfig:
 
 def parse_args() -> AppConfig:
     parser = argparse.ArgumentParser(
-        description="Wyoming ASR server for local Qwen3-ASR models."
+        description="Wyoming ASR server for local sherpa-onnx models (Qwen3-ASR, SenseVoice-Small)."
     )
     parser.add_argument(
         "--host",
@@ -148,13 +156,22 @@ def parse_args() -> AppConfig:
     )
     parser.add_argument(
         "--model-name",
-        default=_env_str("MODEL_NAME", "sherpa-onnx-qwen3-asr-0.6B-int8"),
-        help="Model name exposed in Wyoming info.",
+        default=_env_str("MODEL_NAME", DEFAULT_MODEL_NAME),
+        help=(
+            "ASR model name or alias exposed in Wyoming info. "
+            f"Supported: {supported_model_names_help()}."
+        ),
     )
     parser.add_argument(
         "--model-dir",
         type=Path,
-        help="Use a local model directory instead of the model-name default.",
+        default=None,
+        help="Optional override directory for ASR model files.",
+    )
+    parser.add_argument(
+        "--model-url",
+        default=_env_str("MODEL_URL", ""),
+        help="Optional archive download URL override (e.g. mirror for SenseVoice).",
     )
     parser.add_argument(
         "--sample-rate",
@@ -187,7 +204,23 @@ def parse_args() -> AppConfig:
     parser.add_argument(
         "--hotwords",
         default=_env_str("HOTWORDS", ""),
-        help="Global hotwords (comma-separated).",
+        help="Global hotwords (comma-separated, supported by Qwen3-ASR).",
+    )
+    parser.add_argument(
+        "--sense-voice-language",
+        default=_env_str("SENSE_VOICE_LANGUAGE", ""),
+        help="Language hint for SenseVoice ('', 'auto', 'zh', 'en', 'yue', 'ja', 'ko', 'nospeech').",
+    )
+    parser.add_argument(
+        "--sense-voice-itn",
+        action="store_true",
+        default=None,
+        help="Enable SenseVoice inverse text normalization & punctuation (default: True).",
+    )
+    parser.add_argument(
+        "--no-sense-voice-itn",
+        action="store_true",
+        help="Disable SenseVoice inverse text normalization & punctuation.",
     )
     parser.add_argument(
         "--speaker-gate",
@@ -292,7 +325,38 @@ def parse_args() -> AppConfig:
     if args.no_denoise:
         denoise_enabled = False
 
-    model_dir = (args.model_dir or _model_dir_from_name(args.model_name)).expanduser().resolve()
+    model_spec = resolve_asr_model_spec(args.model_name)
+    if model_spec is None:
+        parser.error(
+            f"Unknown ASR model name '{args.model_name}'. "
+            f"Supported models: {supported_model_names_help()}."
+        )
+
+    env_model_dir = _env_str("MODEL_DIR", "").strip()
+    if args.model_dir is not None:
+        model_dir = args.model_dir.expanduser().resolve()
+    elif env_model_dir:
+        model_dir = Path(env_model_dir).expanduser().resolve()
+    else:
+        model_dir = (_default_models_root() / model_spec.dir_name).resolve()
+
+    model_url = str(args.model_url or "").strip() or model_spec.default_url
+
+    sense_voice_language = str(args.sense_voice_language or "").strip().lower()
+    if sense_voice_language not in SUPPORTED_SENSE_VOICE_LANGUAGES:
+        parser.error(
+            f"Unknown --sense-voice-language '{args.sense_voice_language}'. "
+            f"Supported values: {', '.join(repr(x) for x in SUPPORTED_SENSE_VOICE_LANGUAGES)}."
+        )
+    if sense_voice_language == "auto":
+        sense_voice_language = ""
+
+    if args.sense_voice_itn is None:
+        sense_voice_use_itn = _env_bool("SENSE_VOICE_USE_ITN", True)
+    else:
+        sense_voice_use_itn = args.sense_voice_itn
+    if args.no_sense_voice_itn:
+        sense_voice_use_itn = False
 
     speaker_reference_value = str(args.speaker_reference_wavs or "").strip()
     if speaker_reference_value:
@@ -355,13 +419,17 @@ def parse_args() -> AppConfig:
         port=args.port,
         service_name=args.service_name,
         enable_zeroconf=enable_zeroconf,
-        model_name=args.model_name,
+        model_name=model_spec.canonical_name,
+        model_spec=model_spec,
         model_dir=model_dir,
+        model_url=model_url,
         sample_rate=args.sample_rate,
         num_threads=args.num_threads,
         auto_download=auto_download,
         debug=args.debug,
         hotwords=str(args.hotwords or "").strip(),
+        sense_voice_language=sense_voice_language,
+        sense_voice_use_itn=sense_voice_use_itn,
         speaker_gate=speaker_gate,
         speaker_threshold=float(args.speaker_threshold),
         speaker_model_dir=speaker_model_dir,

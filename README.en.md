@@ -1,18 +1,20 @@
-# Wyoming Qwen3-ASR Server
+# Wyoming Sherpa-ONNX ASR Server
 
-Offline ASR server based on the Wyoming protocol, currently focused on Qwen3-ASR, with fixed-window speaker gating and GTCRN denoise.
+Offline ASR server based on the Wyoming protocol supporting `Qwen3-ASR` (`0.6B` / `1.7B`) and `SenseVoice-Small` (Mandarin/Cantonese/English/Japanese/Korean), with fixed-window speaker gating and GTCRN denoise.
 
 ## Highlights
 
-- Qwen3-ASR only (`0.6B` / `1.7B`)
+- Multiple offline ASR models:
+  - `Qwen3-ASR` (`0.6B` / `1.7B` int8, supports global hotwords)
+  - `SenseVoice-Small` (`2024-07-17` int8, `zh/yue/en/ja/ko`, ultra-fast CPU inference with built-in ITN & punctuation)
 - Speaker gate disabled by default (multi-speaker directory enrollment, enable when needed)
 - GTCRN denoise enabled by default
-- Auto-download for missing models (ASR from ModelScope, speaker/denoise from sherpa-onnx releases)
+- Auto-download for missing models (Qwen3-ASR from ModelScope, SenseVoice / speaker / denoise from sherpa-onnx releases, with custom URL override)
 - 30-second max audio per request
 
 ## Processing Pipeline
 
-`Audio -> (optional) GTCRN denoise -> fixed-window speaker gate -> Qwen3-ASR`
+`Audio -> (optional) GTCRN denoise -> fixed-window speaker gate -> ASR (Qwen3-ASR / SenseVoice-Small)`
 
 ## Known Limitations and Context
 
@@ -41,6 +43,7 @@ Common commands:
 
 ```bash
 python run_server.py --debug
+python run_server.py --model-name sense-voice-small
 python run_server.py --model-name sherpa-onnx-qwen3-asr-1.7B-int8
 python run_server.py --hotwords "kids-room,light"
 ```
@@ -62,16 +65,19 @@ Default mounts:
 
 ### 1) ASR Models
 
-- Default: `sherpa-onnx-qwen3-asr-0.6B-int8`
-- Optional: `sherpa-onnx-qwen3-asr-1.7B-int8`
-- Select with `MODEL_NAME` (or `--model-name`)
+- Default: `sherpa-onnx-qwen3-asr-0.6B-int8` (alias: `qwen3-asr-0.6b`)
+- Optional: `sherpa-onnx-qwen3-asr-1.7B-int8` (alias: `qwen3-asr-1.7b`)
+- Optional: `sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17` (aliases: `sense-voice-small`, `sense-voice`)
+- Select with `MODEL_NAME` (or `--model-name`), with optional `MODEL_DIR` / `MODEL_URL` overrides
 - Auto-mapped directories:
   - `data/models/sherpa-onnx-qwen3-asr-0.6B-int8`
   - `data/models/sherpa-onnx-qwen3-asr-1.7B-int8`
+  - `data/models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17`
 
-Default model note:
-- `0.6B` is recommended for daily HA short commands (lower resource usage).
-- `1.7B` usually gives a higher ceiling but requires more CPU/memory.
+Model selection notes:
+- `0.6B` is recommended for daily HA short commands with contextual understanding and hotwords.
+- `1.7B` gives a higher accuracy ceiling at higher CPU/memory cost.
+- `sense-voice-small` (~228 MB ONNX / ~155 MB archive) delivers ultra-fast non-autoregressive CPU inference (typically RTF `< 0.1`) with built-in ITN/punctuation and Mandarin/Cantonese/English/Japanese/Korean support—ideal for Raspberry Pi, NAS, and low-power hosts (note: `--hotwords` is not natively supported).
 
 ### 2) Speaker Models
 
@@ -128,9 +134,13 @@ Important:
 | Host | `--host` | `HOST` | `0.0.0.0` |
 | Port | `--port` | `PORT` | `10300` |
 | ASR model | `--model-name` | `MODEL_NAME` | `sherpa-onnx-qwen3-asr-0.6B-int8` |
+| ASR model dir override | `--model-dir` | `MODEL_DIR` | auto-mapped by model |
+| ASR model URL override | `--model-url` | `MODEL_URL` | model default URL |
 | Auto download | `--auto-download/--no-auto-download` | `AUTO_DOWNLOAD` | `true` |
 | Debug logs | `--debug` | `DEBUG` | `false` |
-| Hotwords | `--hotwords` | `HOTWORDS` | empty |
+| Hotwords (Qwen3-ASR) | `--hotwords` | `HOTWORDS` | empty |
+| SenseVoice language hint | `--sense-voice-language` | `SENSE_VOICE_LANGUAGE` | empty (auto-detect) |
+| SenseVoice ITN & punctuation | `--sense-voice-itn/--no-sense-voice-itn` | `SENSE_VOICE_USE_ITN` | `true` |
 | Speaker gate | `--speaker-gate/--no-speaker-gate` | `SPEAKER_GATE` | `false` |
 | Speaker threshold | `--speaker-threshold` | `SPEAKER_THRESHOLD` | `0.40` |
 | Speaker model name | `--speaker-model-name` | `SPEAKER_MODEL_NAME` | `wespeaker-zh-cnceleb-resnet34` |
@@ -148,6 +158,7 @@ Important:
 - sherpa-onnx: https://github.com/k2-fsa/sherpa-onnx
 - Wyoming Protocol: https://github.com/OHF-Voice/wyoming
 - Qwen3-ASR: https://github.com/QwenLM/Qwen3-ASR
+- SenseVoice: https://github.com/FunAudioLLM/SenseVoice
 - ModelScope Qwen3-ASR ONNX: https://www.modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx/files
 - WeSpeaker: https://github.com/wenet-e2e/wespeaker
 - 3D-Speaker: https://github.com/modelscope/3D-Speaker

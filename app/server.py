@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 
 from . import fourier
-from .asr_engine import AudioFormat, Qwen3AsrEngine
+from .asr_engine import AsrEngine, AudioFormat
 from .config import AppConfig
 from .denoise import GtcrnEnhancer
 from .protocol import read_message, write_message
@@ -57,12 +57,15 @@ class GateSegment:
 class WyomingAsrServer:
     def __init__(self, cfg: AppConfig) -> None:
         self.cfg = cfg
-        self.engine = Qwen3AsrEngine(
+        self.engine = AsrEngine(
             model_dir=cfg.model_dir,
             sample_rate=cfg.sample_rate,
             num_threads=cfg.num_threads,
             hotwords=cfg.hotwords,
-            preserve_repetitions=(cfg.model_name == fourier.MODEL),
+            model_spec=cfg.model_spec,
+            sense_voice_language=cfg.sense_voice_language,
+            sense_voice_use_itn=cfg.sense_voice_use_itn,
+            preserve_repetitions=cfg.model_spec.preserve_repetitions,
         )
         self.speaker_gate: SpeakerGate | None = None
         if cfg.speaker_gate:
@@ -296,16 +299,13 @@ class WyomingAsrServer:
                         "models": [
                             {
                                 "name": self.cfg.model_name,
-                                "languages": ["en"] if self.cfg.model_name == fourier.MODEL else ["zh", "en"],
+                                "languages": list(self.cfg.model_spec.languages),
                                 "attribution": {
-                                    "name": "Oruk",
-                                    "url": f"https://huggingface.co/{fourier.REPO}",
-                                } if self.cfg.model_name == fourier.MODEL else {
-                                    "name": "k2-fsa/sherpa-onnx",
-                                    "url": "https://github.com/k2-fsa/sherpa-onnx",
+                                    "name": self.cfg.model_spec.attribution_name,
+                                    "url": self.cfg.model_spec.attribution_url,
                                 },
                                 "installed": True,
-                                "description": "Qwen3-ASR via sherpa-onnx",
+                                "description": self.cfg.model_spec.description,
                                 "version": None,
                             }
                         ],
@@ -533,7 +533,11 @@ class WyomingAsrServer:
         self._server = await asyncio.start_server(self.handle_client, self.cfg.host, self.cfg.port)
         addrs = ", ".join(str(sock.getsockname()) for sock in self._server.sockets or [])
         LOGGER.info("Wyoming server listening on %s", addrs)
-        LOGGER.info("Wyoming Qwen3-ASR service started successfully")
+        LOGGER.info(
+            "Wyoming ASR service started successfully (model=%s, family=%s)",
+            self.cfg.model_name,
+            self.cfg.model_spec.family,
+        )
         async with self._server:
             await self._server.serve_forever()
 
