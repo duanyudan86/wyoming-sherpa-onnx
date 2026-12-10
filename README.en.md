@@ -139,7 +139,7 @@ Important:
 | Auto download | `--auto-download/--no-auto-download` | `AUTO_DOWNLOAD` | `true` |
 | Debug logs | `--debug` | `DEBUG` | `false` |
 | Hotwords (Qwen3-ASR) | `--hotwords` | `HOTWORDS` | empty |
-| SenseVoice language hint | `--sense-voice-language` | `SENSE_VOICE_LANGUAGE` | empty (auto-detect) |
+| SenseVoice language hint | `--sense-voice-language` | `SENSE_VOICE_LANGUAGE` | empty in CLI (auto), `zh` in Compose |
 | SenseVoice ITN & punctuation | `--sense-voice-itn/--no-sense-voice-itn` | `SENSE_VOICE_USE_ITN` | `true` |
 | Speaker gate | `--speaker-gate/--no-speaker-gate` | `SPEAKER_GATE` | `false` |
 | Speaker threshold | `--speaker-threshold` | `SPEAKER_THRESHOLD` | `0.40` |
