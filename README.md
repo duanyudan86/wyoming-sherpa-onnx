@@ -152,7 +152,7 @@ ASR / 声纹 / 降噪三类模型采用统一逻辑：
 | 自动下载 | `--auto-download/--no-auto-download` | `AUTO_DOWNLOAD` | `true` |
 | 调试日志 | `--debug` | `DEBUG` | `false` |
 | 热词（Qwen3-ASR） | `--hotwords` | `HOTWORDS` | 空 |
-| SenseVoice 语言提示 | `--sense-voice-language` | `SENSE_VOICE_LANGUAGE` | 空（自动检测） |
+| SenseVoice 语言提示 | `--sense-voice-language` | `SENSE_VOICE_LANGUAGE` | CLI 默认空（自动检测），Compose 默认 `zh` |
 | SenseVoice ITN/标点 | `--sense-voice-itn/--no-sense-voice-itn` | `SENSE_VOICE_USE_ITN` | `true` |
 | 声纹门控开关 | `--speaker-gate/--no-speaker-gate` | `SPEAKER_GATE` | `false` |
 | 声纹阈值 | `--speaker-threshold` | `SPEAKER_THRESHOLD` | `0.40` |

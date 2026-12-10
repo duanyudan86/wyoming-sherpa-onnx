@@ -22,7 +22,8 @@ services:
       - MODEL_NAME=sherpa-onnx-qwen3-asr-0.6B-int8
       - NUM_THREADS=2
       - HOTWORDS=
-      - SENSE_VOICE_LANGUAGE=
+      # SenseVoice 语言提示: zh / auto / en / yue / ja / ko (中文场景建议指定 zh 避免误判为日韩语)
+      - SENSE_VOICE_LANGUAGE=zh
       - SENSE_VOICE_USE_ITN=true
       - SPEAKER_GATE=false
       - SPEAKER_THRESHOLD=0.40
