@@ -61,9 +61,14 @@ docker compose up -d --build
 docker compose logs -f
 ```
 
+`docker-compose.yml` 包含两个相互隔离的独立容器服务，也可按需单独启动：
+- **ASR 服务**（`wyoming-sherpa-onnx`，端口 `10300`）：`docker compose up -d --build wyoming-sherpa-onnx`
+- **TTS 服务**（`wyoming-moss-tts`，端口 `10200`）：`docker compose up -d --build wyoming-moss-tts`
+
 默认挂载：
-- `${HOME}/data/models -> /app/data/models`
-- `${HOME}/data/speaker_refs -> /data/speaker_refs`
+- `${HOME}/data/models -> /app/data/models`（ASR 与 TTS 共享模型缓存根目录）
+- `${HOME}/data/speaker_refs -> /data/speaker_refs`（ASR 声纹参考目录）
+- `${HOME}/data/tts_voices -> /data/tts_voices`（TTS 自定义克隆参考音频目录）
 
 ## 模型与目录规则
 
@@ -172,11 +177,47 @@ ASR / 声纹 / 降噪三类模型采用统一逻辑：
 
 - sherpa-onnx: https://github.com/k2-fsa/sherpa-onnx
 - Wyoming Protocol: https://github.com/OHF-Voice/wyoming
+- MOSS-TTS-Nano: https://github.com/OpenMOSS/MOSS-TTS-Nano
 - Qwen3-ASR: https://github.com/QwenLM/Qwen3-ASR
 - SenseVoice: https://github.com/FunAudioLLM/SenseVoice
 - ModelScope Qwen3-ASR ONNX: https://www.modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx/files
 - WeSpeaker: https://github.com/wenet-e2e/wespeaker
 - 3D-Speaker: https://github.com/modelscope/3D-Speaker
+
+## 独立 Wyoming TTS 服务（MOSS-TTS-Nano 纯 ONNX CPU）
+
+本项目同时提供基于 [OpenMOSS/MOSS-TTS-Nano](https://github.com/OpenMOSS/MOSS-TTS-Nano) 的离线 Wyoming TTS 独立容器服务（Apache-2.0，纯 `onnxruntime` CPU 推理，无 PyTorch 依赖）：
+
+- **流式低延迟**：支持传统 `synthesize` 与 Home Assistant 流式 `synthesize-start/chunk/stop`，默认关闭 ONNX Runtime 多会话自旋并仅常驻 4 个流式推理图以降低 CPU 争抢和内存占用。
+- **单声道与采样率适配**：默认输出 **24 kHz 单声道 16-bit PCM**（兼容 Home Assistant 与 ESPHome 语音卫星），可通过 `TTS_OUTPUT_SAMPLE_RATE`（`16000` / `22050` / `24000` / `48000`）和 `TTS_OUTPUT_CHANNELS`（`1` 或 `2`）调整。
+- **内置音色 + 自定义参考音频零样本克隆**：
+  - 内置 18 种多语种音色（默认 `Junhao` 等）。
+  - 如需克隆自定义音色，只需将 3–12 秒清晰人声 WAV 放入 `${HOME}/data/tts_voices/`（支持 `<voice_name>.wav` 或 `<voice_name>/*.wav` 两种结构，任意常见采样率与单/双声道均自动重采样适配）。
+  - 编码后的音色特征会自动缓存在 `${HOME}/data/models/moss-tts-nano/.voice_cache/`，编码完成后自动释放编码器内存；运行期间新增 `.wav` 后在 Home Assistant 重新加载 Wyoming 集成即可识别。
+- **自动下载模型**：默认从 ModelScope 拉取 `openmoss/MOSS-TTS-Nano-100M-ONNX` 与 `openmoss/MOSS-Audio-Tokenizer-Nano-ONNX`（失败自动回退 Hugging Face）。
+
+Python 本地启动示例：
+
+```bash
+pip install -r requirements-tts.txt
+python run_tts_server.py --port 10200 --output-channels 1 --output-sample-rate 24000
+```
+
+Home Assistant 接入：在 **设置 -> 设备与服务 -> 添加集成 -> Wyoming Protocol** 中填写服务主机 IP 和端口 `10200`，即可在 Assist 语音助手中选用 MOSS-TTS-Nano 及自定义音色。
+
+| TTS 功能 | CLI 参数 | 环境变量 | 默认值 |
+|---|---|---|---|
+| 监听端口 | `--port` | `PORT` | `10200` |
+| 模型目录 | `--model-dir` | `TTS_MODEL_DIR` | `data/models/moss-tts-nano` |
+| 下载源 | `--download-source` | `TTS_DOWNLOAD_SOURCE` | `auto`（ModelScope 优先，回退 HF） |
+| 自定义参考音色目录 | `--voices-dir` | `TTS_VOICES_DIR` | `data/tts_voices` |
+| 默认音色 | `--default-voice` | `TTS_DEFAULT_VOICE` | 空（优先首个自定义音色，否则 `Junhao`） |
+| 输出采样率 | `--output-sample-rate` | `TTS_OUTPUT_SAMPLE_RATE` | `24000` |
+| 输出声道数 | `--output-channels` | `TTS_OUTPUT_CHANNELS` | `1`（单声道） |
+| 推理线程数 | `--num-threads` | `NUM_THREADS` | `2`（建议 `2`–`4`） |
+| 关闭 ORT 自旋 | `--allow-spinning/--no-allow-spinning` | `TTS_ALLOW_SPINNING` | `false` |
+| 轻量文本规范化 | `--normalize-text/--no-normalize-text` | `TTS_NORMALIZE_TEXT` | `true` |
+| 流式文本合成 | `--streaming/--no-streaming` | `TTS_STREAMING` | `true` |
 
 ## 可选的英语 Fourier 模型
 

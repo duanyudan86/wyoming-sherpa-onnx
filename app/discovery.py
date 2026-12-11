@@ -16,6 +16,7 @@ class WyomingDiscovery:
     host: str
     port: int
     model_name: str
+    capabilities: tuple[str, ...] = ("asr",)
     _zc: AsyncZeroconf | None = field(init=False, default=None)
     _info: ServiceInfo | None = field(init=False, default=None)
 
@@ -26,16 +27,19 @@ class WyomingDiscovery:
             LOGGER.warning("Invalid host address %s, using 127.0.0.1: %s", self.host, e)
             addr = socket.inet_aton("127.0.0.1")
 
+        properties: dict[str, str] = {
+            "name": self.service_name,
+            "model": self.model_name,
+        }
+        for cap in self.capabilities:
+            properties[cap] = "true"
+
         self._info = ServiceInfo(
             type_="_wyoming._tcp.local.",
             name=f"{self.service_name}._wyoming._tcp.local.",
             addresses=[addr],
             port=self.port,
-            properties={
-                "name": self.service_name,
-                "asr": "true",
-                "model": self.model_name,
-            },
+            properties=properties,
             server=f"{self.service_name}.local.",
         )
         self._zc = AsyncZeroconf(ip_version=IPVersion.All)

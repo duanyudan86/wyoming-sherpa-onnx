@@ -27,8 +27,10 @@ env
 tests/
 *.log
 
-# Model data (not included in image)
+# Model and user voice data (not included in image)
 data/models/
+data/speaker_refs/
+data/tts_voices/
 
 # Temporary files
 *.tmp
