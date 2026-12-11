@@ -33,3 +33,45 @@ services:
       - DENOISE_MODEL_NAME=gtcrn-simple
     labels:
       - "com.wyoming.asr=true"
+
+  wyoming-moss-tts:
+    build:
+      context: .
+      dockerfile: Dockerfile.tts
+    image: wyoming-moss-tts:latest
+    container_name: wyoming-moss-tts
+    restart: unless-stopped
+    user: "0:0"
+    ports:
+      - "10200:10200"
+    volumes:
+      - ${HOME}/data/models:/app/data/models:rw
+      # 用户自定义参考音频目录: 直接放入 <voice_name>.wav 或 <voice_name>/*.wav 即可零样本克隆音色
+      - ${HOME}/data/tts_voices:/data/tts_voices:ro
+    environment:
+      - HOST=0.0.0.0
+      - PORT=10200
+      - SERVICE_NAME=wyoming-moss-tts
+      - ZEROCONF=false
+      - TTS_MODEL_NAME=moss-tts-nano-100m-onnx
+      - TTS_MODEL_DIR=/app/data/models/moss-tts-nano
+      # 下载源: auto (优先 ModelScope，失败自动回退 Hugging Face) / modelscope / huggingface
+      - TTS_DOWNLOAD_SOURCE=auto
+      - AUTO_DOWNLOAD=true
+      - TTS_VOICES_DIR=/data/tts_voices
+      # 留空时若 /data/tts_voices 内有自定义音色则优先使用，否则默认内置音色 Junhao
+      - TTS_DEFAULT_VOICE=
+      # 输出格式: 默认 24000 Hz 单声道，适配 Home Assistant 与 ESPHome 语音卫星 (可选 16000/22050/24000/48000, 声道 1 或 2)
+      - TTS_OUTPUT_SAMPLE_RATE=24000
+      - TTS_OUTPUT_CHANNELS=1
+      # 推荐 2-4 线程，并保持 TTS_ALLOW_SPINNING=false 以避免多 ONNX 会话线程争抢
+      - NUM_THREADS=2
+      - TTS_ALLOW_SPINNING=false
+      - TTS_SAMPLE_MODE=fixed
+      - TTS_NORMALIZE_TEXT=true
+      - TTS_PRELOAD_CUSTOM_VOICES=true
+      - TTS_WARMUP=true
+      - TTS_STREAMING=true
+      - DEBUG=false
+    labels:
+      - "com.wyoming.tts=true"

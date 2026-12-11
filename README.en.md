@@ -57,9 +57,14 @@ docker compose up -d --build
 docker compose logs -f
 ```
 
+`docker-compose.yml` defines two isolated containers that can be run together or individually:
+- **ASR service** (`wyoming-sherpa-onnx`, port `10300`): `docker compose up -d --build wyoming-sherpa-onnx`
+- **TTS service** (`wyoming-moss-tts`, port `10200`): `docker compose up -d --build wyoming-moss-tts`
+
 Default mounts:
 - `${HOME}/data/models -> /app/data/models`
 - `${HOME}/data/speaker_refs -> /data/speaker_refs`
+- `${HOME}/data/tts_voices -> /data/tts_voices` (custom TTS voice-cloning reference WAVs)
 
 ## Model and Directory Rules
 
@@ -157,11 +162,32 @@ Important:
 
 - sherpa-onnx: https://github.com/k2-fsa/sherpa-onnx
 - Wyoming Protocol: https://github.com/OHF-Voice/wyoming
+- MOSS-TTS-Nano: https://github.com/OpenMOSS/MOSS-TTS-Nano
 - Qwen3-ASR: https://github.com/QwenLM/Qwen3-ASR
 - SenseVoice: https://github.com/FunAudioLLM/SenseVoice
 - ModelScope Qwen3-ASR ONNX: https://www.modelscope.cn/models/zengshuishui/Qwen3-ASR-onnx/files
 - WeSpeaker: https://github.com/wenet-e2e/wespeaker
 - 3D-Speaker: https://github.com/modelscope/3D-Speaker
+
+## Standalone Wyoming TTS Service (MOSS-TTS-Nano Pure ONNX CPU)
+
+This repository also provides a standalone Dockerized Wyoming TTS server powered by [OpenMOSS/MOSS-TTS-Nano](https://github.com/OpenMOSS/MOSS-TTS-Nano) (Apache-2.0, torch-free CPU inference via `onnxruntime`):
+
+- **Streaming & low latency**: Supports both `synthesize` and Home Assistant streaming `synthesize-start/chunk/stop`, with ONNX Runtime multi-session spinning disabled by default (`TTS_ALLOW_SPINNING=false`) and lean 4-session loading to keep memory footprint low.
+- **Mono & sample-rate adaptation**: Outputs **24 kHz mono 16-bit PCM** by default (ideal for Home Assistant and ESPHome voice satellites), configurable via `TTS_OUTPUT_SAMPLE_RATE` (`16000`/`22050`/`24000`/`48000`) and `TTS_OUTPUT_CHANNELS` (`1` or `2`).
+- **Built-in voices + user custom reference audio cloning**:
+  - Includes 18 built-in multilingual voices out of the box.
+  - Drop any 3–12s reference WAV into `${HOME}/data/tts_voices/` as `<voice_name>.wav` or `<voice_name>/*.wav` (mono/stereo and common sample rates are automatically resampled). Encoded prompt codes are cached under `${HOME}/data/models/moss-tts-nano/.voice_cache/` and the encoder session is unloaded immediately after encoding.
+- **Auto-download**: Downloads ONNX weights automatically from ModelScope with automatic Hugging Face fallback (`TTS_DOWNLOAD_SOURCE=auto|modelscope|huggingface`).
+
+Python quick start:
+
+```bash
+pip install -r requirements-tts.txt
+python run_tts_server.py --port 10200 --output-channels 1 --output-sample-rate 24000
+```
+
+In Home Assistant, add a **Wyoming Protocol** integration pointing to `<host>:10200`.
 
 ## Optional English Fourier model
 

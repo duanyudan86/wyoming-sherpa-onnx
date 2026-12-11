@@ -1,0 +1,63 @@
+# 多阶段构建 - 构建阶段
+FROM python:3.12-slim AS builder
+
+WORKDIR /build
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gcc \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+COPY requirements-tts.txt .
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir -r requirements-tts.txt
+
+# 运行阶段
+FROM python:3.12-slim
+
+LABEL maintainer="Wyoming Sherpa ONNX"
+LABEL description="Wyoming offline TTS server for MOSS-TTS-Nano (pure ONNX Runtime CPU)"
+
+COPY --from=builder /opt/venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+WORKDIR /app
+
+COPY app/ ./app/
+COPY run_tts_server.py .
+
+RUN mkdir -p /app/data/models /data/tts_voices && \
+    rm -rf /var/cache/apt/* /var/log/dpkg.log /var/log/apt/* /tmp/*
+
+RUN useradd --create-home --shell /bin/bash appuser && \
+    chown -R appuser:appuser /app /data && \
+    rm -rf /root/.cache /tmp/*
+
+USER appuser
+
+EXPOSE 10200
+
+ENV HOST=0.0.0.0
+ENV PORT=10200
+ENV SERVICE_NAME=wyoming-moss-tts
+ENV ZEROCONF=false
+ENV TTS_MODEL_NAME=moss-tts-nano-100m-onnx
+ENV TTS_MODEL_DIR=/app/data/models/moss-tts-nano
+ENV TTS_DOWNLOAD_SOURCE=auto
+ENV TTS_VOICES_DIR=/data/tts_voices
+ENV TTS_DEFAULT_VOICE=
+ENV TTS_OUTPUT_SAMPLE_RATE=24000
+ENV TTS_OUTPUT_CHANNELS=1
+ENV NUM_THREADS=2
+ENV TTS_ALLOW_SPINNING=false
+ENV TTS_SAMPLE_MODE=fixed
+ENV TTS_NORMALIZE_TEXT=true
+ENV TTS_PRELOAD_CUSTOM_VOICES=true
+ENV TTS_WARMUP=true
+ENV TTS_STREAMING=true
+ENV AUTO_DOWNLOAD=true
+ENV DEBUG=false
+
+ENTRYPOINT ["python", "run_tts_server.py"]
